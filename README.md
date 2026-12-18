@@ -5,19 +5,19 @@
   An End-to-End Big Data Engineering Project
 </p>
 
-🏗️ System Architecture
+--> System Architecture
 
 <p align="center">
   <img src="images/architecture.webp.jpeg" alt="Wikipedia Data Pipeline Architecture" width="100%">
 </p>
 
-📌 Project Overview
+--> Project Overview
 
 An end-to-end Big Data Engineering pipeline that collects real-time events from Wikimedia EventStreams, processes incoming data, and stores raw events in Hadoop HDFS.
 
 The project combines real-time streaming, distributed processing, storage, and monitoring in a Docker-based environment.
 
-🧰 Technology Stack
+--> Technology Stack
 
 <table>
   <thead>
@@ -39,7 +39,7 @@ The project combines real-time streaming, distributed processing, storage, and m
   </tbody>
 </table>
 
-🔄 Data Pipeline
+--> Data Pipeline
 
 Real-Time Streaming Path
 
@@ -99,7 +99,7 @@ Raw Data Storage Path
   </tbody>
 </table>
 
-✨ Key Features
+--> Key Features
 
 <table>
   <thead>
@@ -233,7 +233,7 @@ These events are continuously collected by the Python Producer and sent to Apach
 
 **Official Source:** [Wikimedia Recent Changes EventStream](https://stream.wikimedia.org/v2/stream/recentchange)
 
-🔐 Configuration & Security
+--> Configuration & Security
 
 Environment variables are stored locally in .env.
 
@@ -241,6 +241,6 @@ Credentials are excluded from version control.
 
 Docker Compose manages the project services.
 
-🎯 Project Objective
+--> Project Objective
 
 To demonstrate an end-to-end Big Data Engineering workflow combining real-time event ingestion, distributed streaming, stream processing, raw data storage, and monitoring using open-source technologies.
