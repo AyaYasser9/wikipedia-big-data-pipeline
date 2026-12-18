@@ -120,7 +120,7 @@ Raw Data Storage Path
   </tbody>
 </table>
 
- Getting Started
+--> Getting Started
 
 Follow these steps to run the Wikipedia Big Data Pipeline locally.
 
@@ -223,7 +223,7 @@ wikipedia-big-data-pipeline/
 ├── .gitignore
 └── README.md
 ```
-•Data Source
+--> Data Source
 
 This project uses the **Wikimedia Recent Changes EventStream** as its primary data source.
 
