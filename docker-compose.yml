@@ -1,0 +1,278 @@
+name: wiki-pipeline
+
+services:
+
+  # -- SHARED: starts with any profile -------------------------------------------
+  wiki-kafka:
+    image: apache/kafka:3.7.0
+    container_name: wiki-kafka
+    ports:
+      - "29092:29092"
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: PLAINTEXT://:19092,CONTROLLER://:9093,PLAINTEXT_HOST://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://wiki-kafka:19092,PLAINTEXT_HOST://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: CONTROLLER:PLAINTEXT,PLAINTEXT:PLAINTEXT,PLAINTEXT_HOST:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@wiki-kafka:9093
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_HEAP_OPTS: "-Xmx256m -Xms256m"
+    volumes:
+      - wiki-kafka-data:/var/lib/kafka/data
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 704M
+          cpus: "1.0"
+
+  # -- STREAMING PROFILE ---------------------------------------------------------
+  wiki-kafka-ui:
+    image: provectuslabs/kafka-ui:latest
+    container_name: wiki-kafka-ui
+    profiles: [streaming]
+    depends_on:
+      - wiki-kafka
+    ports:
+      - "8081:8080"
+    environment:
+      KAFKA_CLUSTERS_0_NAME: wiki
+      KAFKA_CLUSTERS_0_BOOTSTRAPSERVERS: wiki-kafka:19092
+      JAVA_TOOL_OPTIONS: "-Xmx192m -Xms64m"
+    deploy:
+      resources:
+        limits:
+          memory: 576M
+          cpus: "0.5"
+
+  wiki-producer:
+    build:
+      context: ./producer
+      dockerfile: Dockerfile
+    container_name: wiki-producer
+    profiles: [streaming]
+    depends_on:
+      - wiki-kafka
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: wiki-kafka:19092
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 192M
+          cpus: "0.5"
+
+  spark-master:
+    image: wiki-spark:3.5.10
+    container_name: spark-master
+    profiles: [streaming]
+    
+    command: >
+      /opt/spark/bin/spark-class
+      org.apache.spark.deploy.master.Master
+      --host spark-master
+      --port 7077
+      --webui-port 8080
+    ports:
+      - "8082:8080"
+      - "7077:7077"
+    healthcheck:
+      test: ["CMD", "python3", "-c",
+             "import urllib.request; urllib.request.urlopen('http://localhost:8080/json/', timeout=3)"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 832M
+          cpus: "1.0"
+
+  spark-worker:
+    image: wiki-spark:3.5.10
+    container_name: spark-worker
+    profiles: [streaming]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+    command: >
+      /opt/spark/bin/spark-class
+      org.apache.spark.deploy.worker.Worker
+      spark://spark-master:7077
+      --webui-port 8081
+      --cores 2
+      --memory 768m
+    ports:
+      - "8083:8081"
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 1728M
+          cpus: "2.0"
+
+  spark-submit:
+    image: wiki-spark:3.5.10
+    container_name: spark-submit
+    profiles: [streaming]
+    depends_on:
+      spark-master:
+        condition: service_healthy
+      spark-worker:
+        condition: service_started
+      influxdb:
+        condition: service_started
+    environment:
+      INFLUXDB_URL: http://wiki-influxdb:8086
+      INFLUXDB_ORG: wikimedia
+      INFLUXDB_BUCKET: wiki_metrics
+      INFLUXDB_TOKEN: ${INFLUXDB_TOKEN}
+      PYTHONPATH: /opt/python-packages
+    volumes:
+      - ./spark/submit.sh:/opt/submit.sh:ro
+    command: ["bash", "/opt/submit.sh"]
+    restart: on-failure
+    deploy:
+      resources:
+        limits:
+          memory: 1472M
+          cpus: "1.0"
+
+  influxdb:
+    image: influxdb:2.7
+    container_name: wiki-influxdb
+    profiles: [streaming]
+    ports:
+      - "8086:8086"
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+    environment:
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_USERNAME}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_PASSWORD}
+      DOCKER_INFLUXDB_INIT_ORG: wikimedia
+      DOCKER_INFLUXDB_INIT_BUCKET: wiki_metrics
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_TOKEN}
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 512M
+          cpus: "1.0"
+
+  grafana:
+    image: grafana/grafana:latest
+    container_name: wiki-grafana
+    profiles: [streaming]
+    ports:
+      - "3000:3000"
+    volumes:
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - influxdb
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 320M
+          cpus: "0.5"
+
+  # -- BATCH PROFILE -------------------------------------------------------------
+  wiki-namenode:
+    image: apache/hadoop:3.3.6
+    container_name: wiki-namenode
+    hostname: wiki-namenode
+    profiles: [batch]
+    user: root
+    command: >
+      bash -c "mkdir -p /hadoop/dfs/name &&
+      if [ ! -d /hadoop/dfs/name/current ]; then
+      hdfs namenode -format -force -nonInteractive;
+      fi &&
+      hdfs namenode"
+    volumes:
+      - ./hdfs/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hdfs/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - wiki-namenode-data:/hadoop/dfs/name
+    environment:
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_HEAPSIZE: "512"
+    ports:
+      - "9871:9870"
+    healthcheck:
+      test: ["CMD-SHELL", "hdfs dfsadmin -safemode get"]
+      interval: 10s
+      timeout: 10s
+      retries: 30
+      start_period: 30s
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 896M
+          cpus: "0.5"
+
+  wiki-datanode:
+    image: apache/hadoop:3.3.6
+    container_name: wiki-datanode
+    hostname: wiki-datanode
+    profiles: [batch]
+    user: root
+    command: >
+      bash -c "mkdir -p /hadoop/dfs/data && hdfs datanode"
+    volumes:
+      - ./hdfs/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hdfs/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+      - wiki-datanode-data:/hadoop/dfs/data
+    environment:
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_HEAPSIZE: "512"
+    depends_on:
+      wiki-namenode:
+        condition: service_started
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 896M
+          cpus: "0.5"
+
+  wiki-flume:
+    build:
+      context: ./flume
+      dockerfile: Dockerfile
+    container_name: wiki-flume
+    hostname: wiki-flume
+    profiles: [batch]
+    depends_on:
+      wiki-kafka:
+        condition: service_started
+      wiki-namenode:
+        condition: service_started
+      wiki-datanode:
+        condition: service_started
+    environment:
+      HADOOP_HOME: /opt/hadoop
+      HADOOP_CONF_DIR: /opt/hadoop/etc/hadoop
+    volumes:
+      - ./hdfs/core-site.xml:/opt/hadoop/etc/hadoop/core-site.xml:ro
+      - ./hdfs/hdfs-site.xml:/opt/hadoop/etc/hadoop/hdfs-site.xml:ro
+    restart: unless-stopped
+    deploy:
+      resources:
+        limits:
+          memory: 640M
+          cpus: "0.5"
+
+volumes:
+  wiki-kafka-data:
+  influxdb-data:
+  grafana-data:
+  wiki-namenode-data:
+  wiki-datanode-data:

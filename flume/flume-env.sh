@@ -1,0 +1,2 @@
+export JAVA_OPTS="-Xms128m -Xmx256m"
+export FLUME_CLASSPATH=/opt/hadoop/share/hadoop/client/*:/opt/hadoop/share/hadoop/common/*:/opt/hadoop/share/hadoop/common/lib/*:/opt/hadoop/share/hadoop/hdfs/*:/opt/hadoop/share/hadoop/hdfs/lib/*
